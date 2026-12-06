@@ -588,14 +588,32 @@ function updateFx(dt){
    AUDIO (tiny synth, optional)
    ============================================================ */
 let actx = null, muted = false, wakaFlip = false, lastWaka = 0;
+// Browsers can stop the audio context at any time: Safari marks it 'interrupted'
+// after a tab switch, another app taking the audio, or a system sound, and
+// Chrome/Firefox may leave it 'suspended'. It can only be restarted from a user
+// gesture, so this runs on every key press and tap, not just once.
 function initAudio(){
   try {
-    if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)();
-    if (actx.state === 'suspended') actx.resume();
+    if (!actx || actx.state === 'closed'){
+      actx = new (window.AudioContext || window.webkitAudioContext)();
+      // Play through the iPhone silent switch where supported
+      try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch(e){}
+    }
+    if (actx.state !== 'running'){
+      const p = actx.resume();
+      if (p && p.catch) p.catch(() => {});
+      // iOS only unlocks output once a sound actually starts inside the gesture
+      const b = actx.createBufferSource();
+      b.buffer = actx.createBuffer(1, 1, 22050);
+      b.connect(actx.destination);
+      b.start(0);
+    }
   } catch(e){ actx = null; }
 }
 function tone(f1,f2,dur,type,vol,delay){
-  if (!actx || muted) return;
+  // While stopped, the clock is frozen: scheduling now would only pile up
+  // sounds that all burst out at once when audio comes back.
+  if (!actx || muted || actx.state !== 'running') return;
   try {
     const t0 = actx.currentTime + (delay||0);
     const o = actx.createOscillator(), g = actx.createGain();
@@ -1144,8 +1162,9 @@ function primaryAction(){
 }
 
 window.addEventListener('keydown', e => {
+  initAudio();
   const map = { ArrowUp:0, ArrowLeft:1, ArrowDown:2, ArrowRight:3, w:0, a:1, s:2, d:3, W:0, A:1, S:2, D:3 };
-  if (e.key in map){ e.preventDefault(); initAudio(); setDir(map[e.key]); return; }
+  if (e.key in map){ e.preventDefault(); setDir(map[e.key]); return; }
   if (e.key === 'Enter' || e.key === ' '){ e.preventDefault(); primaryAction(); return; }
   if (e.key === 'p' || e.key === 'P' || e.key === 'Escape'){
     if (state === 'playing') pause(); else if (state === 'paused') resume();
@@ -1171,6 +1190,7 @@ canvas.addEventListener('pointermove', e => {
   }
 });
 function endPointer(e){
+  initAudio(); // iOS only accepts audio unlocks on touch end, not touch start
   if (!ptr || e.pointerId !== ptr.id) return;
   const tap = !ptr.moved && performance.now() - ptr.t < 450;
   ptr = null;
@@ -1184,7 +1204,7 @@ canvas.addEventListener('pointerup', endPointer);
 canvas.addEventListener('pointercancel', () => { ptr = null; });
 canvas.addEventListener('contextmenu', e => e.preventDefault());
 
-document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); else initAudio(); });
 window.addEventListener('blur', () => pause());
 window.addEventListener('resize', layout);
 window.addEventListener('pagehide', saveHi);
