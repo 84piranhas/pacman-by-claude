@@ -587,27 +587,35 @@ function updateFx(dt){
 /* ============================================================
    AUDIO (tiny synth, optional)
    ============================================================ */
-let actx = null, muted = false, wakaFlip = false, lastWaka = 0;
+let actx = null, muted = false, wakaFlip = false, lastWaka = 0, resumeTriedAt = 0;
 // Browsers can stop the audio context at any time: Safari marks it 'interrupted'
 // after a tab switch, another app taking the audio, or a system sound, and
 // Chrome/Firefox may leave it 'suspended'. It can only be restarted from a user
 // gesture, so this runs on every key press and tap, not just once.
+// Don't set navigator.audioSession.type here: on macOS Safari, changing it
+// while a context is open silences Web Audio.
 function initAudio(){
   try {
+    // Safari sometimes refuses to resume a context after an interruption.
+    // If an earlier attempt didn't bring it back, replace it with a new one.
+    if (actx && actx.state !== 'running' && actx.state !== 'closed' &&
+        resumeTriedAt && performance.now() - resumeTriedAt > 1000){
+      try { actx.close(); } catch(e){}
+      actx = null;
+    }
     if (!actx || actx.state === 'closed'){
       actx = new (window.AudioContext || window.webkitAudioContext)();
-      // Play through the iPhone silent switch where supported
-      try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch(e){}
+      resumeTriedAt = 0;
     }
-    if (actx.state !== 'running'){
-      const p = actx.resume();
-      if (p && p.catch) p.catch(() => {});
-      // iOS only unlocks output once a sound actually starts inside the gesture
-      const b = actx.createBufferSource();
-      b.buffer = actx.createBuffer(1, 1, 22050);
-      b.connect(actx.destination);
-      b.start(0);
-    }
+    if (actx.state === 'running'){ resumeTriedAt = 0; return; }
+    resumeTriedAt = performance.now();
+    const p = actx.resume();
+    if (p && p.catch) p.catch(() => {});
+    // iOS only unlocks output once a sound actually starts inside the gesture
+    const b = actx.createBufferSource();
+    b.buffer = actx.createBuffer(1, 1, 22050);
+    b.connect(actx.destination);
+    b.start(0);
   } catch(e){ actx = null; }
 }
 function tone(f1,f2,dur,type,vol,delay){
