@@ -23,6 +23,7 @@
   #keys.row{grid-template:1fr/repeat(4,1fr);grid-template-areas:"l u d r";}
   #padBtn{position:fixed;transform:translateX(-50%);height:32px;padding:0 14px;border:1px solid #5a6bff;border-radius:16px;
     background:rgba(18,10,42,.9);color:#2ef2ff;font:700 12px system-ui,sans-serif;letter-spacing:.05em;cursor:pointer;}
+  #oops{position:fixed;left:0;right:0;top:40%;padding:12px;background:#300;color:#fbb;font:13px system-ui,sans-serif;text-align:center;white-space:pre-wrap;pointer-events:none;}
   [hidden]{display:none !important;}
 </style>
 </head>
@@ -34,6 +35,7 @@
   <div class="key" data-d="2" style="grid-area:d"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20 2 4H22Z"/></svg></div>
   <div class="key" data-d="3" style="grid-area:r"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12 4 22V2Z"/></svg></div>
 </div></div>
+<div id="oops" hidden></div>
 <button id="padBtn" type="button" tabindex="-1" hidden></button>
 <script>
 (() => {
@@ -683,6 +685,13 @@ let bgCv = null, mazeCv = null, mazeWhiteCv = null, mazePad = 0, pelletSpr = nul
 let pauseBtn = { x:0, y:0, r:0 };
 
 function makeCanvas(w,h){ const c = document.createElement('canvas'); c.width = Math.max(1,w|0); c.height = Math.max(1,h|0); return c; }
+/** Reuse a canvas instead of making a new one: iOS caps total canvas memory and
+    frees old canvases late, then getContext() returns null. Resizing clears it. */
+function reuseCanvas(c,w,h){
+  if (!c || !c.getContext('2d')) return makeCanvas(w,h);
+  c.width = Math.max(1,w|0); c.height = Math.max(1,h|0);
+  return c;
+}
 
 function layout(){
   dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -710,7 +719,8 @@ const padKeys = [...padEl.querySelectorAll('.key')];
 let padPref = null;                // null: never chosen, follow the device
 try { const v = localStorage.getItem(PAD_KEY); if (v === 'on' || v === 'off') padPref = v === 'on'; } catch(e){}
 let padFits = false, padStatusTop = false, padShown = false, padSync = '';
-const padOn = () => padPref !== null ? padPref : !!(window.matchMedia && matchMedia('(pointer: coarse)').matches);
+const coarse = window.matchMedia ? matchMedia('(pointer: coarse)') : null;
+const padOn = () => padPref !== null ? padPref : !!(coarse && coarse.matches);
 
 function placePad(){
   // The canvas is 100vh tall, which on phones can exceed the visible height:
@@ -748,8 +758,9 @@ function syncPad(){
 }
 
 function buildBackground(){
-  bgCv = makeCanvas(W*dpr, H*dpr);
+  bgCv = reuseCanvas(bgCv, W*dpr, H*dpr);
   const c = bgCv.getContext('2d');
+  if (!c) return;
   c.scale(dpr,dpr);
   const g = c.createRadialGradient(W/2, H/2, 0, W/2, H/2, Math.max(W,H)*0.75);
   g.addColorStop(0, '#120a2a'); g.addColorStop(0.6, '#07041a'); g.addColorStop(1, '#020108');
@@ -791,8 +802,8 @@ function buildMazeCanvas(){
   if (!maze || !W) return;
   mazePad = Math.ceil(TS);
   const cw = (mw + mazePad*2)*dpr, ch = (mh + mazePad*2)*dpr;
-  mazeCv = makeCanvas(cw, ch);
-  mazeWhiteCv = makeCanvas(cw, ch);
+  mazeCv = reuseCanvas(mazeCv, cw, ch);
+  mazeWhiteCv = reuseCanvas(mazeWhiteCv, cw, ch);
   const path = buildWallPath();
   drawMazeTo(mazeCv, path, `hsl(${hue},100%,60%)`, `hsla(${hue},100%,50%,0.07)`);
   drawMazeTo(mazeWhiteCv, path, '#ffffff', 'rgba(255,255,255,0.12)');
@@ -820,6 +831,7 @@ function buildWallPath(){
 
 function drawMazeTo(cv, path, color, fill){
   const c = cv.getContext('2d');
+  if (!c) return;                  // no graphics memory: render() draws plain walls instead
   c.setTransform(dpr,0,0,dpr,mazePad*dpr,mazePad*dpr);
   // soft wall body fill
   c.fillStyle = fill;
@@ -1203,7 +1215,12 @@ function render(){
     ctx.translate((Math.random()-0.5)*m, (Math.random()-0.5)*m);
   }
   // maze
-  if (mazeCv){
+  if (mazeCv && !mazeCv.getContext('2d')){
+    ctx.save(); ctx.translate(ox, oy);
+    ctx.strokeStyle = `hsl(${hue},100%,60%)`; ctx.lineWidth = Math.max(1.5, TS*0.1);
+    ctx.stroke(buildWallPath());
+    ctx.restore();
+  } else if (mazeCv){
     let img = mazeCv;
     if (state === 'levelComplete' && Math.floor(stateTimer*6) % 2 === 1) img = mazeWhiteCv;
     ctx.globalAlpha = state === 'levelComplete' ? 1 : 0.88 + 0.12*Math.sin(time*2.2);
@@ -1340,7 +1357,8 @@ newLevel();          // background maze for the title screen
 setState('title');
 canvas.focus();
 
-let last = performance.now();
+const oops = document.getElementById('oops');
+let last = performance.now(), failures = 0;
 function frame(now){
   let dt = (now - last)/1000;
   last = now;
@@ -1349,8 +1367,14 @@ function frame(now){
   try {
     update(dt);
     render();
+    if (failures){ failures = 0; oops.hidden = true; }
   } catch(err){
-    console.error(err);
+    // A repeated error looks like a frozen game: say what it is instead.
+    if (++failures === 30){
+      console.error(err);
+      oops.textContent = 'Game error — please send a screenshot\n' + err + '\n' + String(err && err.stack || '').slice(0, 300);
+      oops.hidden = false;
+    }
   }
   requestAnimationFrame(frame);
 }
