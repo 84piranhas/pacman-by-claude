@@ -19,8 +19,7 @@
   #pad .key svg{width:26px;height:26px;max-height:70%;fill:#2ef2ff;}
   #pad .key.on{background:#ff4fd8;}
   #pad .key.on svg{fill:#fff;}
-  #keys.cross{grid-template:repeat(3,1fr)/repeat(3,1fr);grid-template-areas:". u ." "l . r" ". d .";}
-  #keys.flat{grid-template:repeat(2,1fr)/repeat(3,1fr);grid-template-areas:"l u r" "l d r";}
+  #keys.arrows{grid-template:repeat(2,1fr)/repeat(3,1fr);grid-template-areas:". u ." "l d r";}   /* like a keyboard */
   #keys.row{grid-template:1fr/repeat(4,1fr);grid-template-areas:"l u d r";}
   #padBtn{position:fixed;transform:translateX(-50%);height:32px;padding:0 14px;border:1px solid #5a6bff;border-radius:16px;
     background:rgba(18,10,42,.9);color:#2ef2ff;font:700 12px system-ui,sans-serif;letter-spacing:.05em;cursor:pointer;}
@@ -727,8 +726,8 @@ function placePad(){
   padFits = below || okSide;
   if (!below) padStatusTop = false;
   const x = below ? M : sideX, y = below ? belowY : sideY, w = below ? W - 2*M : sideW, h = below ? belowH : sideH;
-  let cls = 'cross', gw = Math.min(w, h, 260), gh = gw;
-  if (below && h < 150){ cls = h >= 84 ? 'flat' : 'row'; gw = Math.min(w, 440); gh = h; }
+  let cls = 'arrows', gw = Math.min(w, 330), gh = Math.min(h, 180, gw*0.66);
+  if (h < 100){ cls = 'row'; gw = Math.min(w, 440); gh = h; }     // too low for two rows
   padEl.style.cssText = `left:${x}px;top:${y}px;width:${Math.max(0,w)}px;height:${Math.max(0,h)}px`;
   keysEl.className = cls;
   keysEl.style.cssText = `width:${gw}px;height:${gh}px;left:${(w-gw)/2}px;top:${(h-gh)/2}px`;
