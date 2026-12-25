@@ -10,10 +10,32 @@
 <style>
   html,body{margin:0;padding:0;height:100%;overflow:hidden;background:#05020d;touch-action:none;-webkit-user-select:none;user-select:none;}
   canvas{display:block;position:fixed;inset:0;width:100vw;height:100vh;outline:none;}
+
+  /* On-screen pad: placed by placePad() in the space the maze leaves free. */
+  #pad{position:fixed;touch-action:none;cursor:pointer;}
+  #keys{position:absolute;display:grid;gap:6px;pointer-events:none;}
+  #pad .key{display:flex;align-items:center;justify-content:center;box-sizing:border-box;min-width:0;min-height:0;
+    border:2px solid #5a6bff;border-radius:12px;background:rgba(18,10,42,.9);box-shadow:0 0 8px rgba(90,107,255,.5);}
+  #pad .key svg{width:26px;height:26px;max-height:70%;fill:#2ef2ff;}
+  #pad .key.on{background:#ff4fd8;}
+  #pad .key.on svg{fill:#fff;}
+  #keys.cross{grid-template:repeat(3,1fr)/repeat(3,1fr);grid-template-areas:". u ." "l . r" ". d .";}
+  #keys.flat{grid-template:repeat(2,1fr)/repeat(3,1fr);grid-template-areas:"l u r" "l d r";}
+  #keys.row{grid-template:1fr/repeat(4,1fr);grid-template-areas:"l u d r";}
+  #padBtn{position:fixed;transform:translateX(-50%);height:32px;padding:0 14px;border:1px solid #5a6bff;border-radius:16px;
+    background:rgba(18,10,42,.9);color:#2ef2ff;font:700 12px system-ui,sans-serif;letter-spacing:.05em;cursor:pointer;}
+  [hidden]{display:none !important;}
 </style>
 </head>
 <body>
 <canvas id="game" tabindex="0"></canvas>
+<div id="pad" role="group" aria-label="Direction pad" hidden><div id="keys">
+  <div class="key" data-d="0" style="grid-area:u"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4 22 20H2Z"/></svg></div>
+  <div class="key" data-d="1" style="grid-area:l"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12 20 2V22Z"/></svg></div>
+  <div class="key" data-d="2" style="grid-area:d"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20 2 4H22Z"/></svg></div>
+  <div class="key" data-d="3" style="grid-area:r"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12 4 22V2Z"/></svg></div>
+</div></div>
+<button id="padBtn" type="button" tabindex="-1" hidden></button>
 <script>
 (() => {
 'use strict';
@@ -678,6 +700,52 @@ function layout(){
   buildBackground();
   buildSprites();
   buildMazeCanvas();
+  placePad();
+}
+
+/* ---------- on-screen pad: visibility and place ----------
+   The maze never moves for the pad: it only takes the space left around it. */
+const PAD_KEY = 'neonMuncherPad';
+const padEl = document.getElementById('pad'), keysEl = document.getElementById('keys'), padBtn = document.getElementById('padBtn');
+const padKeys = [...padEl.querySelectorAll('.key')];
+let padPref = null;                // null: never chosen, follow the device
+try { const v = localStorage.getItem(PAD_KEY); if (v === 'on' || v === 'off') padPref = v === 'on'; } catch(e){}
+let padFits = false, padStatusTop = false, padShown = false, padSync = '';
+const padOn = () => padPref !== null ? padPref : !!(window.matchMedia && matchMedia('(pointer: coarse)').matches);
+
+function placePad(){
+  // The canvas is 100vh tall, which on phones can exceed the visible height:
+  // convert canvas units to real screen pixels.
+  const b = canvas.getBoundingClientRect(), kx = b.width/W || 1, ky = b.height/H || 1, M = 8;
+  const gapTop = oy - hudTop;
+  padStatusTop = gapTop >= 20;     // room above the maze for the lives / combo / power bar
+  const belowY = (oy + mh)*ky + M, belowH = Math.min(H, (padStatusTop ? H : H - hudBot)*ky) - M - belowY;
+  const sideX = (ox + mw)*kx + M, sideW = W - M - sideX;
+  const sideY = hudTop*ky + M, sideH = Math.min(H, (H - hudBot)*ky) - M - sideY;
+  const okBelow = belowH >= 44, okSide = sideW >= 120 && sideH >= 120;
+  const below = okBelow && (W <= H || !okSide);
+  padFits = below || okSide;
+  if (!below) padStatusTop = false;
+  const x = below ? M : sideX, y = below ? belowY : sideY, w = below ? W - 2*M : sideW, h = below ? belowH : sideH;
+  let cls = 'cross', gw = Math.min(w, h, 260), gh = gw;
+  if (below && h < 150){ cls = h >= 84 ? 'flat' : 'row'; gw = Math.min(w, 440); gh = h; }
+  padEl.style.cssText = `left:${x}px;top:${y}px;width:${Math.max(0,w)}px;height:${Math.max(0,h)}px`;
+  keysEl.className = cls;
+  keysEl.style.cssText = `width:${gw}px;height:${gh}px;left:${(w-gw)/2}px;top:${(h-gh)/2}px`;
+  padBtn.style.left = W/2 + 'px';
+  padBtn.style.top = Math.min((H - hudBot/2)*ky - 16, H - 40) + 'px';
+  padSync = '';
+}
+/** Pad during a game, ON/OFF button on the title and game over screens. */
+function syncPad(){
+  const menu = state === 'title' || state === 'gameOver', on = padOn(), k = menu + '|' + on;
+  if (k === padSync) return;
+  padSync = k;
+  padShown = !menu && on && padFits;
+  padEl.hidden = !padShown;
+  if (!padShown){ padPtrs.clear(); paintPad(); }
+  padBtn.hidden = !menu || !padFits;
+  padBtn.textContent = 'PAD: ' + (on ? 'ON' : 'OFF');
 }
 
 function buildBackground(){
@@ -991,21 +1059,22 @@ function drawHUD(){
     ctx.fillRect(b.x + b.r*0.12, b.y - b.r*0.42, b.r*0.26, b.r*0.84);
   }
 
-  // bottom bar
-  const by = H - hudBot;
+  // status bar: at the bottom, or just above the maze when the pad is below it
+  const atTop = padShown && padStatusTop;
+  const barH = atTop ? Math.min(hudBot, oy - hudTop) : hudBot, by = atTop ? hudTop : H - hudBot;
   ctx.fillStyle = 'rgba(10,5,30,0.55)';
-  ctx.fillRect(0, by, W, hudBot);
+  ctx.fillRect(0, by, W, barH);
   ctx.fillStyle = `hsla(${hue},100%,60%,0.6)`;
-  ctx.fillRect(0, by, W, 1);
-  const cy = by + hudBot/2;
-  const lr = clamp(hudBot*0.22, 7, 13);
+  ctx.fillRect(0, atTop ? by + barH - 1 : by, W, 1);
+  const cy = by + barH/2;
+  const lr = clamp(barH*0.22, 7, 13);
   const showLives = state === 'title' ? 3 : lives;
   for (let i=0; i<Math.min(showLives, 6); i++) drawPacShape(14 + lr + i*lr*2.6, cy, lr, 0, 0.22*Math.PI);
   if (showLives > 6) neonText('+' + (showLives-6), 14 + lr*2 + 6*lr*2.6, cy, lr*1.4, '#ffe600', 'left', 4);
 
-  const small = clamp(Math.min(hudBot*0.3, W/30), 10, 18);
+  const small = clamp(Math.min(barH*0.3, W/30), 10, 18);
   // combo
-  if (combo > 1){
+  if (combo > 1 && state !== 'gameOver'){
     const m = comboMult();
     const col = m >= 4 ? '#ff2d55' : m >= 3 ? '#ffa53a' : m >= 2 ? '#2ef2ff' : '#ffffff';
     neonText(`COMBO ${combo}  x${m}`, W/2, cy - small*0.35, small, col, 'center', 8);
@@ -1124,6 +1193,7 @@ function drawOverlay(){
 }
 
 function render(){
+  syncPad();
   ctx.setTransform(dpr,0,0,dpr,0,0);
   ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
   ctx.drawImage(bgCv, 0, 0, W, H);
@@ -1214,6 +1284,49 @@ function endPointer(e){
 canvas.addEventListener('pointerup', endPointer);
 canvas.addEventListener('pointercancel', () => { ptr = null; });
 canvas.addEventListener('contextmenu', e => e.preventDefault());
+
+/* ---------- on-screen pad ----------
+   The whole pad area is live: a touch counts for the nearest key. It acts on
+   touch down, and a thumb may slide from one key to the next without lifting. */
+const padPtrs = new Map();         // pointerId -> direction held by that finger
+function padDir(e, held){
+  let best = held, bestD = Infinity;
+  for (const k of padKeys){
+    const b = k.getBoundingClientRect(), d = Number(k.dataset.d);
+    const dx = Math.max(b.left - e.clientX, 0, e.clientX - b.right), dy = Math.max(b.top - e.clientY, 0, e.clientY - b.bottom);
+    const dist = Math.hypot(dx, dy) - (d === held ? 8 : 0);   // favour the held key: no flicker on an edge
+    if (dist < bestD){ bestD = dist; best = d; }
+  }
+  return best;
+}
+function paintPad(){
+  const held = [...padPtrs.values()];
+  for (const k of padKeys) k.classList.toggle('on', held.includes(Number(k.dataset.d)));
+}
+padEl.addEventListener('pointerdown', e => {
+  e.preventDefault();
+  initAudio();
+  const d = padDir(e, -1);
+  padPtrs.set(e.pointerId, d); paintPad();
+  try { padEl.setPointerCapture(e.pointerId); } catch(err){}
+  resume();                        // like a tap anywhere else, a key ends the pause
+  setDir(d);
+});
+padEl.addEventListener('pointermove', e => {
+  const held = padPtrs.get(e.pointerId);
+  if (held === undefined) return;
+  const d = padDir(e, held);
+  if (d !== held){ padPtrs.set(e.pointerId, d); paintPad(); setDir(d); }
+});
+function endPad(e){ initAudio(); padPtrs.delete(e.pointerId); paintPad(); }
+padEl.addEventListener('pointerup', endPad);
+padEl.addEventListener('pointercancel', endPad);
+padEl.addEventListener('contextmenu', e => e.preventDefault());
+padBtn.addEventListener('click', () => {
+  padPref = !padOn();
+  try { localStorage.setItem(PAD_KEY, padPref ? 'on' : 'off'); } catch(e){}
+  canvas.focus();                  // keep Enter / Space for the game
+});
 
 document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); else initAudio(); });
 window.addEventListener('blur', () => pause());
